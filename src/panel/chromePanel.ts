@@ -23,12 +23,13 @@ export type ChromePanelMode = "always" | "move";
 
 /**
  * The Trivis extension's IDs per environment: the unpacked development ID (its manifest pins
- * the key) on staging and in local development, the Web Store ID in production.
+ * the key) on staging and in local development; in production the Chrome Web Store ID and
+ * the Microsoft Edge Add-ons ID (each store gives the item its own).
  * frontai's panel uses the same list for who may embed it.
  */
 const EXTENSION_IDS: Record<string, readonly string[]> = {
   "trf.is": ["fhedlbeinaimjdehdcpbakdkdflcgoil"],
-  "trivis.ee": ["mglmanjjhalohkhakfkmmfpponlhcpno"],
+  "trivis.ee": ["mglmanjjhalohkhakfkmmfpponlhcpno", "banbejmoblhifgcamfnjadimehckamif"],
 };
 
 export function trivisExtensionIds(hostname: string): string[] {
