@@ -174,12 +174,19 @@ function MenuSearchBox({
   // (it would raise the keyboard), on the folded rail and in the closed drawer's copy (no
   // visible field), and on load when the page already put the cursor somewhere (a form's own
   // first field wins). After a pick the cursor sits on the org button, so there it is taken.
+  // A page whose main field appears after this ran takes the cursor over itself (usePageFocus
+  // in @trf/ui2, through the data-focus-fallback mark below), so this is where the cursor
+  // rests only on pages with nothing to type into.
   useEffect(() => {
     const el = inputRef.current;
     if (!el || el.offsetParent === null) return;
     if (!window.matchMedia("(min-width: 768px) and (pointer: fine)").matches) return;
     const focused = document.activeElement;
     if (focusSignal === 0 && focused && focused !== document.body) return;
+    // After a pick the cursor stays here whatever the new page shows: "hold" tells a page's
+    // own field (usePageFocus) to leave it. Set on the element, not through a prop, so it is
+    // already there when a page field that appears in this same render looks. Cleared on blur.
+    if (focusSignal > 0) el.setAttribute("data-focus-fallback", "hold");
     el.focus({ preventScroll: true });
   }, [focusSignal]);
   if (collapsed) {
@@ -209,6 +216,13 @@ function MenuSearchBox({
         onKeyDown={onKeyDown}
         placeholder={shellText("<trn-search>", "Search…")}
         aria-label={shellText("<trn-shell-search-menu>", "Search menu")}
+        // This field holds the cursor only until the page has a field of its own to give it
+        // to: a list's search, a prompt. @trf/ui2's usePageFocus reads this mark (its
+        // FOCUS_FALLBACK_ATTR; spelled out so an app on an older ui2 still builds) and takes
+        // the cursor from here while nothing has been typed. After an organisation is picked
+        // the effect above sets it to "hold" and the cursor stays; moving on clears that.
+        data-focus-fallback=""
+        onBlur={(e) => e.currentTarget.setAttribute("data-focus-fallback", "")}
         // The focus ring is drawn inside the field. The field sits flush under the brand row,
         // at the top edge of the scrolling menu, which clips anything drawn above it: the
         // usual outside ring lost its top side there (plain to see in a theme with a
