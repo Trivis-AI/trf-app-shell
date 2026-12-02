@@ -357,7 +357,10 @@ function useLangVersion(): void {
 function LowBalanceLine({ slug }: { slug: string }) {
   const { collapsed } = useSidebar();
   if (collapsed) return null;
-  return <LowBalanceNote slug={slug} className="block truncate px-4 pb-2" />;
+  // shrink-0: the menu is a flex column that scrolls, and `truncate` hides overflow, which
+  // lets a flex item shrink below its text. Without it a menu taller than the rail squeezed
+  // this line to its padding and the text was cut off against the search field.
+  return <LowBalanceNote slug={slug} className="block shrink-0 truncate px-4 pb-2" />;
 }
 
 function SidebarBrandInner({ orgName, appLabel, colorKey, color, tag, planLine, lang }: { orgName: string | null; appLabel: string; colorKey?: string; color?: string; tag?: string; planLine?: PlanLine | null; lang: string }) {
