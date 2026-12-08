@@ -155,8 +155,11 @@ export function useOrgLanding(
       }
       if (cancelled) return;
 
+      // Signed in with no company yet: straight to creating one. The login front page
+      // is no place for it, since it runs this same hook and sent the browser back here
+      // in a loop of reloads.
       if (orgs.length === 0) {
-        window.location.href = apexFor("login");
+        window.location.href = `${apexFor("login")}/app/new-organization`;
         return;
       }
       const suffix = section ? `/${section.replace(/^\/+/, "")}` : "";
