@@ -70,6 +70,8 @@ export interface AppShellLayoutProps {
   loginUrl?: string;
   /** CORS-enabled API base (e.g. https://login-api.trf.is) for the org list. Defaults from the current hostname. */
   orgsApiUrl?: string;
+  /** backai's base (e.g. https://ai-api.trf.is), asked whether the company's own key serves its AI. Defaults from the current hostname. */
+  aiApiUrl?: string;
   /** Optional per-row hover action; return null for rows without one. */
   itemAction?: (item: MenuItem, ctx: { href?: string; internal: boolean }) => ItemAction | null;
   /** Desktop breadcrumb top bar. Default true; disable for full-bleed screens. */
@@ -242,17 +244,21 @@ const ORG_SWITCHER_TEXTS: Record<string, { search: string; empty: string }> = {
   lt: { search: "Ieškoti organizacijos…", empty: "Organizacija nerasta." },
 };
 
-// The plan line under the org name: the plan, and this month's use of it.
-const PLAN_TEXTS: Record<string, { free: string; standard: string; premium: string; usage: string }> = {
-  en: { free: "Free", standard: "Standard", premium: "Premium", usage: "Usage" },
-  ee: { free: "Tasuta", standard: "Standard", premium: "Premium", usage: "Kasutus" },
-  lv: { free: "Bezmaksas", standard: "Standarta", premium: "Premium", usage: "Lietojums" },
-  lt: { free: "Nemokamas", standard: "Standartinis", premium: "Premium", usage: "Naudojimas" },
+// The plan line under the org name: the plan, and this month's use of it. `apiKey`
+// stands in for `usage` while the company's own provider key serves its AI (Jaak,
+// 2026-12-14): the percentage stays, since audit, sending and reports still use the
+// plan, but it no longer counts model calls.
+const PLAN_TEXTS: Record<string, { free: string; standard: string; premium: string; usage: string; apiKey: string }> = {
+  en: { free: "Free", standard: "Standard", premium: "Premium", usage: "Usage", apiKey: "API key" },
+  ee: { free: "Tasuta", standard: "Standard", premium: "Premium", usage: "Kasutus", apiKey: "API võti" },
+  lv: { free: "Bezmaksas", standard: "Standarta", premium: "Premium", usage: "Lietojums", apiKey: "API atslēga" },
+  lt: { free: "Nemokamas", standard: "Standartinis", premium: "Premium", usage: "Naudojimas", apiKey: "API raktas" },
 };
 
-/** What the org header shows under the name: the plan, and the share of the plan's
- *  monthly tokens used since the 1st (null when backlogin does not send usage). */
-type PlanLine = { plan: string; usedPct: number | null };
+/** What the org header shows under the name: the plan, the share of the plan's
+ *  monthly tokens used since the 1st (null when backlogin does not send usage), and
+ *  whether the company's own provider key serves its AI (backai's GET /v1/own-key). */
+type PlanLine = { plan: string; usedPct: number | null; ownKey?: boolean };
 
 // The plan line is refetched on window focus; switching tabs back and forth should not
 // cost a backlogin and trfservices round trip every time.
@@ -343,6 +349,7 @@ function apexFor(sub: string): string {
 }
 const defaultLoginUrl = () => apexFor("login");      // user-facing portal
 const defaultLoginApiUrl = () => apexFor("login-api"); // CORS-enabled API
+const defaultAiApiUrl = () => apexFor("ai-api");       // only GET /v1/own-key is open to every app
 
 /** Re-render when the language changes (TranslationClient.setLang dispatches this). */
 function useLangVersion(): void {
@@ -375,7 +382,7 @@ function SidebarBrandInner({ orgName, appLabel, colorKey, color, tag, planLine, 
       {planLine.usedPct != null && (
         <>
           <Gauge className="size-3.5 shrink-0" aria-hidden />
-          <span className="shrink-0 tabular-nums">{texts.usage} {planLine.usedPct}%</span>
+          <span className="shrink-0 tabular-nums">{planLine.ownKey ? texts.apiKey : texts.usage} {planLine.usedPct}%</span>
         </>
       )}
     </span>
@@ -881,7 +888,7 @@ function MenuBottomRow({
   );
 }
 
-export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApiUrl, itemAction, topBar = true, children }: AppShellLayoutProps) {
+export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApiUrl, aiApiUrl, itemAction, topBar = true, children }: AppShellLayoutProps) {
   useLangVersion();
   // The shell's own text follows the app's translations (shellText.ts); children render after this.
   setShellTranslate(translation.translate ? (key, fallback) => translation.translate!(key, fallback) : undefined);
@@ -899,6 +906,7 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
   const [colorMode, setColorMode] = useColorMode();
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
   const [planLine, setPlanLine] = useState<PlanLine | null>(null);
+  const [ownAiKey, setOwnAiKey] = useState(false);
   const planFetchedAt = useRef(0);
   const [query, setQuery] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -948,6 +956,7 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
   });
   const portalBase = loginUrl ?? defaultLoginUrl();
   const orgsApiBase = orgsApiUrl ?? defaultLoginApiUrl();
+  const aiApiBase = aiApiUrl ?? defaultAiApiUrl();
 
   const label = (item: MenuItem) => item.labels?.[lang] ?? item.labels?.en ?? item.label;
 
@@ -999,7 +1008,7 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
   // (not Authorization) carrying the org-scoped JWT. Refetched after a chat
   // (trf:new-chat), since that is what uses tokens, and on focus at most once a minute.
   const refreshPlanLine = React.useCallback((force = true) => {
-    if (!orgToken) { setPlanLine(null); return; }
+    if (!orgToken) { setPlanLine(null); setOwnAiKey(false); return; }
     if (!force && Date.now() - planFetchedAt.current < PLAN_REFRESH_MIN_MS) return;
     planFetchedAt.current = Date.now();
     fetch(`${orgsApiBase}/v1/billing/dashboard`, {
@@ -1017,7 +1026,14 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
         setPlanLine({ plan, usedPct });
       })
       .catch(() => { /* leave previous value; brand falls back to appLabel */ });
-  }, [orgsApiBase, orgToken]);
+    // Whether the company's own provider key serves its AI: backai knows, and opens
+    // this one route to every app's origin. Any failure (an older backai, no AI
+    // access, offline) reads as "no", which is the plain usage label.
+    fetch(`${aiApiBase}/v1/own-key`, { headers: { Authorization: `Bearer ${orgToken}` } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`own-key ${r.status}`))))
+      .then((d: { own_key?: boolean }) => setOwnAiKey(d?.own_key === true))
+      .catch(() => setOwnAiKey(false));
+  }, [orgsApiBase, aiApiBase, orgToken]);
 
   useEffect(() => {
     refreshPlanLine();
@@ -1025,9 +1041,12 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
     const onChat = () => refreshPlanLine();
     window.addEventListener("focus", onFocus);
     window.addEventListener("trf:new-chat", onChat);
+    // The AI settings page saved or cleared a provider key, or changed the provider.
+    window.addEventListener("trf:ai-key-changed", onChat);
     return () => {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("trf:new-chat", onChat);
+      window.removeEventListener("trf:ai-key-changed", onChat);
     };
   }, [refreshPlanLine]);
 
@@ -1370,7 +1389,7 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
           menuScrolled && "shadow-md",
         )}
       >
-        <SidebarBrand orgName={orgName} appLabel={appLabel} planLine={planLine} lang={lang} {...orgProps} />
+        <SidebarBrand orgName={orgName} appLabel={appLabel} planLine={planLine ? { ...planLine, ownKey: ownAiKey } : planLine} lang={lang} {...orgProps} />
       </SidebarHeader>
       {/* No top padding: the search sits right under the brand header. */}
       {/* A flex column so the bottom row (MenuBottomRow) can rest on the rail's bottom. */}
