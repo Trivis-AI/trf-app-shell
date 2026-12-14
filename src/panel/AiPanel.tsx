@@ -83,6 +83,8 @@ export interface AiPanel {
   status: AiPanelStatus;
   toggle: () => void;
   setOpen: (open: boolean) => void;
+  /** Opens the panel on this conversation, or on what it holds for null (useAiPanelOpener). */
+  openConversation: (session: string | null) => void;
   setExpanded: (expanded: boolean) => void;
   /** Internal wiring for the two components. */
   _: {
@@ -128,14 +130,19 @@ export function useAiPanel(opts: AiPanelOptions): AiPanel {
   const enabled = opts.enabled && typeof window !== "undefined";
   const panelBase = useMemo(() => devPanelBase() ?? opts.panelBase, [opts.panelBase]);
   const panelOrigin = useMemo(() => originOf(panelBase), [panelBase]);
-  // A conversation moved in from the Chrome panel opens on its session.
+  // A conversation moved in from the Chrome panel, or one a page opens (openConversation),
+  // opens on its session. The count makes the same conversation open again after the
+  // person has gone to another one in the panel.
   const [movedSession, setMovedSession] = useState<string | null>(null);
+  const [openCount, setOpenCount] = useState(0);
   const src = useMemo(
     () =>
       panelBase && slug
-        ? panelBase.replace(/\/+$/, "") + aiPanelPath(slug) + (movedSession ? `?session=${encodeURIComponent(movedSession)}` : "")
+        ? panelBase.replace(/\/+$/, "") +
+          aiPanelPath(slug) +
+          (movedSession ? `?session=${encodeURIComponent(movedSession)}` + (openCount ? `&opened=${openCount}` : "") : "")
         : null,
-    [panelBase, slug, movedSession],
+    [panelBase, slug, movedSession, openCount],
   );
 
   const initial = useMemo(readPanelState, []);
@@ -467,6 +474,25 @@ export function useAiPanel(opts: AiPanelOptions): AiPanel {
     setOpen(!open);
   }, [open, setOpen]);
 
+  // A page opens the panel beside itself on one of its conversations (useAiPanelOpener), or
+  // on whatever the panel holds when it names none. Call it inside a click: in the Chrome
+  // panel's place only a click may open the extension's side panel.
+  const openConversation = useCallback(
+    (session: string | null) => {
+      const cp = chromeRef.current;
+      if (chromeTakesOver(cp)) {
+        cp.openPanel(session);
+        return;
+      }
+      if (session) {
+        setMovedSession(session);
+        setOpenCount((n) => n + 1);
+      }
+      setOpen(true);
+    },
+    [setOpen],
+  );
+
   // A panel remembered open opens once the extension has answered, unless the Chrome panel
   // stands in for it.
   useEffect(() => {
@@ -620,6 +646,7 @@ export function useAiPanel(opts: AiPanelOptions): AiPanel {
     status,
     toggle,
     setOpen,
+    openConversation,
     setExpanded,
     _: { src, panelOrigin, mounted, animate, dragging, canDock, iframeRef, buttonRef, startDrag, menuCollapsed, setMenuCollapsed, pageStore, actionStore },
   };

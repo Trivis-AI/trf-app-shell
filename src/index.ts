@@ -42,7 +42,8 @@ export type { ChromePanelMode, ChromePanel, ChromePanelOptions, ExtensionToShell
 // Pages declare what they show (page key, record, list, selection) for the panel's chip and
 // every turn's page_context; the shell answers the panel's send-time snapshot from it. And
 // what they can do for it: a handler per action type, run on the panel's `action-request`.
-export { useAiPageContext, useAiPageActions } from "./panel/pageContext";
+export { useAiPageContext, useAiPageActions, useAiPanelOpener } from "./panel/pageContext";
+export type { AiPanelOpener } from "./panel/pageContext";
 export type { AiActionHandler } from "./panel/pageContext";
 // Which entity a route names, for the panel's `context` message (documentation/AI-PANEL-ACTIONS.md).
 export { pagePath, pageEntityFromPath } from "./panel/pageEntity";

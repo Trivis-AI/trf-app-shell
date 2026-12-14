@@ -102,13 +102,34 @@ export function findAction(entries: ReadonlyArray<AiActionEntry>, type: string, 
 
 const PageStoreContext = React.createContext<AiPageStore | null>(null);
 const ActionStoreContext = React.createContext<AiActionStore | null>(null);
+const OpenerContext = React.createContext<AiPanelOpener | null>(null);
 
-export function AiPageContextProvider({ store, actions, children }: { store: AiPageStore; actions?: AiActionStore; children: React.ReactNode }) {
+/** Opens the AI panel beside the page on a conversation, or on what it holds for null. */
+export type AiPanelOpener = (session: string | null) => void;
+
+export function AiPageContextProvider({ store, actions, opener, children }: { store: AiPageStore; actions?: AiActionStore; opener?: AiPanelOpener | null; children: React.ReactNode }) {
   return (
     <PageStoreContext.Provider value={store}>
-      <ActionStoreContext.Provider value={actions ?? null}>{children}</ActionStoreContext.Provider>
+      <ActionStoreContext.Provider value={actions ?? null}>
+        <OpenerContext.Provider value={opener ?? null}>{children}</OpenerContext.Provider>
+      </ActionStoreContext.Provider>
     </PageStoreContext.Provider>
   );
+}
+
+/**
+ * Lets a page open the AI panel beside itself on one of its own conversations, so the
+ * person works with the page and the assistant together without leaving it (the data import
+ * hands each file to the assistant and opens the panel on that conversation):
+ *
+ *   const openPanel = useAiPanelOpener()
+ *   <Button onClick={() => openPanel ? openPanel(sessionId) : window.open(chatUrl)}>
+ *
+ * Call the opener inside a click. Null outside the shell and where the panel does not show:
+ * the page then links to the full chat instead.
+ */
+export function useAiPanelOpener(): AiPanelOpener | null {
+  return React.useContext(OpenerContext);
 }
 
 /**

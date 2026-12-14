@@ -1445,7 +1445,7 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
             )}
             <LiveChangesProvider token={orgToken}>
               {/* Pages declare what they show for the AI panel (useAiPageContext). */}
-              <AiPageContextProvider store={ai._.pageStore} actions={ai._.actionStore}>{children}</AiPageContextProvider>
+              <AiPageContextProvider store={ai._.pageStore} actions={ai._.actionStore} opener={ai.enabled ? ai.openConversation : null}>{children}</AiPageContextProvider>
             </LiveChangesProvider>
           </SidebarInset>
           <AiPanelFrame ai={ai} />
