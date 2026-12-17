@@ -382,10 +382,15 @@ function SidebarBrandInner({ orgName, appLabel, colorKey, color, tag, planLine, 
   const subtitle = planLine ? (
     <span className="flex min-w-0 items-center gap-1.5">
       <span className="min-w-0 truncate">{planName}</span>
-      {planLine.usedPct != null && (
+      {/* On the company's own key the plan's credit is not what its AI runs on, so the
+          share of the plan used says nothing about the key ("API key 354%" read as the
+          key's own use): the line names the key and gives no number. */}
+      {planLine.ownKey ? (
+        <span className="shrink-0">{texts.apiKey}</span>
+      ) : planLine.usedPct != null && (
         <>
           <Gauge className="size-3.5 shrink-0" aria-hidden />
-          <span className="shrink-0 tabular-nums">{planLine.ownKey ? texts.apiKey : texts.usage} {planLine.usedPct}%</span>
+          <span className="shrink-0 tabular-nums">{texts.usage} {planLine.usedPct}%</span>
         </>
       )}
     </span>
