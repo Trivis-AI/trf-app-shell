@@ -1024,11 +1024,14 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
       headers: { Bearer: orgToken },
     })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`dashboard ${r.status}`))))
-      .then((d: { package?: string; plan?: string; plan_tokens?: number; used_this_month?: number }) => {
+      .then((d: { package?: string; plan?: string; plan_tokens?: number; plan_tokens_monthly?: boolean; used_this_month?: number }) => {
         const plan = d?.plan || d?.package;
         if (!plan) { setPlanLine(null); return; }
         // An older backlogin sends neither number: the plan alone, no percentage.
-        const usedPct = typeof d.used_this_month === "number" && typeof d.plan_tokens === "number" && d.plan_tokens > 0
+        // Nor when the plan's figure is not a monthly one: on the free plan it is the
+        // one-time welcome credit, and a month's use divided by it is no share of
+        // anything ("Free  Usage 21726%" during an import, Iris 2026-12-21).
+        const usedPct = d.plan_tokens_monthly !== false && typeof d.used_this_month === "number" && typeof d.plan_tokens === "number" && d.plan_tokens > 0
           ? Math.round((d.used_this_month / d.plan_tokens) * 100)
           : null;
         setPlanLine({ plan, usedPct });
