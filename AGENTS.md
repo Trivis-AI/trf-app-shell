@@ -26,7 +26,7 @@ Before writing any UI here:
 
 ## Two things this repo owns for the whole suite
 
-**The `.dark` class.** `AppShellLayout.tsx:728` toggles `dark` on `<html>`, and that is the only
+**The `.dark` class.** `useColorMode` in `src/appearance.ts` toggles `dark` on `<html>`, and that is the only
 thing that makes the design system's dark theme activate anywhere: `tokens.css` redefines its
 values under `.dark`, and each app declares
 `@custom-variant dark (&:where(.dark, .dark *))` so `dark:` utilities resolve against the same
@@ -121,6 +121,87 @@ fields; the bridge's 64 KB bound counts the fields and `parseHostMessage` bounds
 kind (`AI_LOOK_MAX_TEXT_BYTES`, `AI_LOOK_MAX_FILE_BYTES`). Tests: `node --test
 src/panel/*.test.ts`.
 
+## The setup list (src/setup)
+
+A new company's setup list ("Sea Trivis valmis") lives in the top bar of every app as a chip
+with a ring ("Seadistus 4/12") that opens the list in a popover; on a phone, where the top bar
+is not drawn, the ring alone sits in the mobile bar before the menu button. Jaak chose this
+place from three (2026-12-21, after Iris's feedback that the list on Overview was easy to
+lose). Who gets it: an owner or admin of a company made in the last thirty days, until every
+item is done or skipped.
+
+- `setupItems.ts` (pure, node-tested): `buildSetupList` is the one place that says which
+  items there are, which are done, where each leads and what it says. The login app's
+  Overview builds from the same function (it is exported), so the two cannot disagree.
+- `setupCookie.ts` (pure, node-tested): the apex cookie `trf-setup`, the newest sixteen
+  companies (an accounting firm sets up several at once) as
+  `org8.flags.items.done.skipped.ticked` joined by `~`, about 620 bytes at the most. Items
+  travel as bit masks over `SETUP_KEYS`, which is append only and holds at most 31 keys. A
+  new item needs a new key at the end of that table (a test fails otherwise). Apps run
+  different shell releases against the one cookie, so a write passes other companies'
+  entries through as text and keeps what it cannot read in its own (bits above its table,
+  extra parts): an older shell must not erase what a newer one wrote.
+- `setupStore.ts`: module state, like `shellText`. `useSetupController` (called once in
+  `AppShellLayout`) reads backlogin with the org token: `/v1/setup/status`,
+  `/v1/billing/plan`, `/v1/setup/import`, `/v1/setup/import-state`, and `/v1/account/profile`
+  once. `useSetupList` is what the chip and pages read.
+- `SetupChip.tsx`: the chip, the popover and the notice beside a closed list.
+
+When it reads, and what:
+
+- On arrival, and when the window gets the focus back (at most every 10 s): everything.
+- On the live changes stream (`SetupLiveRefresh`): the status alone, plus the import's two
+  reads while an import is in play. After a 1.5 s pause, at most every 20 s, and no later
+  than 30 s after the first change not read yet, so a steady stream (an import writing
+  entries for minutes) neither floods backlogin nor puts the read off for good. The reads
+  behind `/v1/setup/status` write no audit event (read in backlogin 2026-12-21), so a read
+  does not feed the stream it listens to.
+- While a company made a moment ago is still being prepared: the status alone, every 2 s
+  for a minute, then every 15 s, for five minutes. A failed read there asks again too.
+- Never on any other timer. No read at all until the org token is the company's on screen
+  (after a switch of company the old token stays for a render).
+
+Behaviour to keep: the list opens by itself the first time a company is seen and stays open
+from page to page and app to app until the person closes it (the cookie's open flag); the
+first close says once where it went; a step that gets done while the list is closed shows a
+short notice with the next step (the cookie keeps the done items of the last whole read, so
+this works across apps too); a finished list is remembered (cookie flag, and this origin's
+`localStorage` `trf-setup-done:<orgId>`) and nothing is asked again. A company older than
+thirty days costs no request at all: its age comes from the company list the shell reads
+anyway (`rememberSetupCompanies`). What the person did (closed, skipped, ticked) is the
+cookie's: every change is made to the cookie's marks, and coming back to the window takes
+them over even when it is too soon to ask the server, so two tabs do not undo each other.
+
+A read is "whole" when every fact the list is built from has been read (`setupOutcome`).
+Only a whole read may mark the company finished or serve as the "before" of the next one:
+a list built while `/billing/plan` failed lacks the pay step, and latching that would hide
+the step for good.
+
+Focus and layers (`SetupChip.tsx`): the cursor goes into a list the person opened and back
+to the chip when they close it from the list or the chip; a list that opens or closes by
+itself (arrival, another tab, Esc pressed in a page field) leaves the cursor where it is. A
+list or notice that would appear while a modal layer is up (`pointer-events: none` on
+`body`, Radix's sign) waits for it to go, or it would be the top layer above the dialog;
+one already there stays under it, inert. Both are hidden while the AI panel's big chat
+covers the page (`hide`).
+
+Known limits, accepted for now:
+
+- Finished is for good in that browser: a list finished early does not come back for a plan
+  payment or a stopped import that starts later.
+- The notice beside the closed list is a one-off bubble drawn here, not a ui2 component: it
+  has to point at the chip, which ui2's `toast` cannot, and the shell cannot count on every
+  app mounting a `Toaster`. If it stays it belongs in ui2.
+- Five reads on arrival for a new company; folding plan, sign-in provider and import state
+  into `/v1/setup/status` would make it one.
+- The login app mounts the shell as `appId="portal"`; the store maps it to `"login"` for
+  the list's own links.
+
+Needs ui2 v7.38.0 or newer: `ProgressRing` and `SetupChecklist` with its controlled
+`SetupChecklistItem` are first exported there. An app on an older ui2 does not build with
+this shell: bump ui2 first. The peer range is still `*`. Tests:
+`node --test src/setup/*.test.ts`.
+
 ## Appearance and the first paint
 
 `src/appearance.ts` owns light, dark, system and the palette: cookies `trf-theme`, `trf-palette`
@@ -132,8 +213,8 @@ names, values or classes change here, that snippet changes in every app too.
 
 ## Known drift
 
-`trf-ui2-check` reports five raw `<button>` elements carrying their own classes in
-`AppShellLayout.tsx` (lines 391, 432, 479, 582, 600). They are shell chrome rather than page
+`trf-ui2-check` reports four raw `<button>` elements carrying their own classes in
+`AppShellLayout.tsx` (run `npm run check:ui2` for where they are now). They are shell chrome rather than page
 content, so replacing them with `Button` is a visual decision about the shell, not a mechanical
 cleanup. Leave them until Tom decides.
 

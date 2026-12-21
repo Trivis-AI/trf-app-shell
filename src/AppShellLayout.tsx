@@ -19,6 +19,8 @@ import type { OrgSwitcherAction, SidebarColor } from "@trf/ui2";
 import { clearLegacyOrgCookies, useRenewingOrgToken, RefusalDialogs, LowBalanceNote } from "@trf/ui2";
 import { LiveChangesProvider } from "./live/liveChanges";
 import { useAiPanel, AiPanelButton, AiPanelFrame, PanelMenuFit } from "./panel/AiPanel";
+import { SetupChip, SetupLiveRefresh } from "./setup/SetupChip";
+import { rememberSetupCompanies, useSetupController } from "./setup/setupStore";
 import { AiPageContextProvider } from "./panel/pageContext";
 import { rememberOrg } from "./orgLanding";
 import { fetchDiscoveryMenu, logout } from "@trf/ui";
@@ -569,8 +571,8 @@ function MobileToggle() {
 // top bar and as the open drawer's header, so the two states are seamless. The org
 // name is the org-picker trigger (no chevron). Height matches the footer (min-h-14).
 function MobileBar({
-  orgName, appLabel, section, scrollHide, ...org
-}: { orgName: string | null; appLabel: string; section: string | null; scrollHide?: boolean } & OrgPickerProps) {
+  orgName, appLabel, section, scrollHide, trailing, ...org
+}: { orgName: string | null; appLabel: string; section: string | null; scrollHide?: boolean; trailing?: React.ReactNode } & OrgPickerProps) {
   const Sep = () => <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />;
   const [ref, hidden] = useHideOnScroll(scrollHide);
   const { setMobileOpen } = useSidebar();
@@ -614,6 +616,7 @@ function MobileBar({
         <span className="shrink-0 text-muted-foreground">{appLabel}</span>
         {section && (<><Sep /><span className="min-w-0 truncate font-medium">{section}</span></>)}
       </div>
+      {trailing}
       <MobileToggle />
     </div>
   );
@@ -965,6 +968,11 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
   const portalBase = loginUrl ?? defaultLoginUrl();
   const orgsApiBase = orgsApiUrl ?? defaultLoginApiUrl();
   const aiApiBase = aiApiUrl ?? defaultAiApiUrl();
+  // The setup list of a new company: a chip in the top bar until it is finished (src/setup).
+  useSetupController({
+    token: orgToken, slug, apiBase: orgsApiBase, appId, navigate,
+    appUrl: (app) => baseUrls[`${app}-ui`] ?? baseUrls[app] ?? apexFor(app),
+  });
 
   const label = (item: MenuItem) => item.labels?.[lang] ?? item.labels?.en ?? item.label;
 
@@ -999,6 +1007,8 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
             ? (data as { organizations: OrgOption[] }).organizations
             : [];
         setOrgs(arr.map((o: OrgOption) => ({ id: o.id, name: o.name, slug: o.slug, color: o.color, tag: o.tag })));
+        // The setup list is for new companies: the list carries each one's date (src/setup).
+        rememberSetupCompanies(arr);
       })
       .catch((e) => { console.warn("[app-shell] org list fetch failed:", e); });
   }, [orgsApiBase]);
@@ -1464,16 +1474,17 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
         <div className="flex h-dvh w-full overflow-hidden">
           {sidebar}
           <SidebarInset className={ai.expanded ? "w-0 flex-none overflow-hidden" : undefined}>
-            <MobileBar orgName={orgName} appLabel={appLabel} section={sectionLeaf ? label(sectionLeaf) : null} scrollHide {...orgProps} />
+            <MobileBar orgName={orgName} appLabel={appLabel} section={sectionLeaf ? label(sectionLeaf) : null} scrollHide trailing={<SetupChip compact lang={lang} hide={ai.expanded} />} {...orgProps} />
             {topBar && (
               <DesktopBarUnlessHidden
                 appLabel={appLabel}
                 section={sectionLeaf ? label(sectionLeaf) : null}
                 onSection={() => { if (sectionLeaf) go(sectionLeaf); }}
-                trailing={<AiPanelButton ai={ai} />}
+                trailing={<><SetupChip lang={lang} hide={ai.expanded} /><AiPanelButton ai={ai} /></>}
               />
             )}
             <LiveChangesProvider token={orgToken}>
+              <SetupLiveRefresh />
               {/* Pages declare what they show for the AI panel (useAiPageContext). */}
               <AiPageContextProvider store={ai._.pageStore} actions={ai._.actionStore} opener={ai.enabled ? ai.openConversation : null}>{children}</AiPageContextProvider>
             </LiveChangesProvider>
