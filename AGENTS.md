@@ -197,9 +197,15 @@ Known limits, accepted for now:
 - The login app mounts the shell as `appId="portal"`; the store maps it to `"login"` for
   the list's own links.
 
-Needs ui2 v7.38.0 or newer: `ProgressRing` and `SetupChecklist` with its controlled
-`SetupChecklistItem` are first exported there. An app on an older ui2 does not build with
-this shell: bump ui2 first. The peer range is still `*`. Tests:
+Needs ui2 v7.44.0 or newer: the chip is a filled button and its `ProgressRing` uses
+`tone="current"`, which is first there (`ProgressRing` and `SetupChecklist` with its
+controlled `SetupChecklistItem` came in v7.38.0). An app on an older ui2 does not build
+with this shell: bump ui2 first.
+
+On a phone (below `md`) the list never opens by itself: it is open only once the person
+has pressed the chip on that page (`phoneOpen` in setupStore.ts, not a mark), and a step's
+button that leads to a page of the same app closes it. The cookie's open mark is left
+alone there, so a wide window of the same browser goes on as before. The peer range is still `*`. Tests:
 `node --test src/setup/*.test.ts`.
 
 ## Appearance and the first paint

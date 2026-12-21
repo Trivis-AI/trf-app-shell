@@ -151,8 +151,12 @@ export function SetupChip({ compact = false, lang, hide = false }: { compact?: b
   const count = { done: String(list.done), total: String(list.total) };
   const label = shellText("<trn-shell-setup-chip-label>", "Setup list, {done} of {total} done").replace("{done}", count.done).replace("{total}", count.total);
   const title = shellText("<trn-setup-list-title>", "Finish setting up Trivis");
-  // The button says it: the ring is its picture.
-  const ring = <ProgressRing value={list.total > 0 ? list.done / list.total : 0} size={18} thickness={3} aria-hidden="true" />;
+  // The button says it: the ring is its picture. The chip is a filled button, so that a
+  // new company's person sees it (Jaak's choice of four looks, 2026-12-21), and the ring
+  // takes the button's text colour.
+  const ring = <ProgressRing value={list.total > 0 ? list.done / list.total : 0} size={18} thickness={3} tone="current" aria-hidden="true" />;
+  // A notice points at the chip: a ring around it, clear of the fill.
+  const pointed = noteShown && "ring-2 ring-primary ring-offset-2 ring-offset-background";
   const setOpen = (open: boolean) => {
     if (open) byPerson.current = true;
     else giveBack.current = cursorInList();
@@ -166,11 +170,11 @@ export function SetupChip({ compact = false, lang, hide = false }: { compact?: b
           <Popover open={listShown} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
               {compact ? (
-                <Button {...OWN} size="icon" variant="ghost" aria-label={label} title={label} className={cn("size-10 shrink-0", noteShown && "ring-2 ring-primary")}>
+                <Button {...OWN} size="icon" variant="primary" aria-label={label} title={label} className={cn("size-10 shrink-0", pointed)}>
                   {ring}
                 </Button>
               ) : (
-                <Button {...OWN} size="sm" variant="secondary" className={cn(noteShown && "ring-2 ring-primary")}>
+                <Button {...OWN} size="sm" variant="primary" className={cn(pointed)}>
                   {ring}
                   {shellText("<trn-shell-setup-chip>", "Setup {done}/{total}").replace("{done}", count.done).replace("{total}", count.total)}
                 </Button>
