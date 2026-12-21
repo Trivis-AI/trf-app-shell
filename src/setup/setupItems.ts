@@ -276,11 +276,6 @@ export function buildSetupList({ facts, slug, country, skipped, ticked, lang, ed
   const filesFinished = filesDone.has("finish");
   const filesNext = SETUP_IMPORT_STEPS.find((step) => !filesDone.has(step));
   const importDone = books === "done" || (filesStarted && filesFinished);
-  // The books came over from another program with their entries, the bank account's among
-  // them: a statement line of that period is in the ledger already, and choosing the bank's
-  // ledger account lets it post a second time. The import from files is not this: there the
-  // statement lines are the entries.
-  const booksImported = books === "done";
   // The import's steps by the names they carry on its page.
   const importStepName = (step: SetupImportStep): string => {
     switch (step) {
@@ -366,19 +361,11 @@ export function buildSetupList({ facts, slug, country, skipped, ticked, lang, ed
         tr("<trn-setup-list-bank-ledger-text>", "Choose the ledger account your bank account {iban} posts to. Until then its money is not in the figures on Overview and its statement lines cannot be entered.")
           .replace("{iban}", s.bank_account.iban ?? ""),
         importDone ? "" : tr("<trn-setup-list-bank-ledger-import-first>", "If you are importing your books from another program, do the import first: the bank's ledger account is then there to choose."),
-        booksImported
-          ? tr("<trn-import-period-warning>", 'Statement lines of the imported period are already in your books through the import. Do not match them to invoices, and switch off "{setting}" before you choose the ledger account.')
-            .replace("{setting}", tr("<trn-auto-book>", "Book certain matches automatically"))
-          : "",
       ].filter(Boolean).join(" "),
-      actions: [
-        {
-          label: tr("<trn-setup-list-bank-ledger-action>", "Choose the ledger account"),
-          ...page("settings", s.bank_account.bank_id ? `banks/${s.bank_account.bank_id}/edit` : "banks"),
-        },
-        // The switch the warning names is on the payments settings page.
-        ...(booksImported ? [{ label: tr("<trn-import-period-warning-settings>", "Open payment settings"), ...page("payments", "settings") }] : []),
-      ],
+      actions: [{
+        label: tr("<trn-setup-list-bank-ledger-action>", "Choose the ledger account"),
+        ...page("settings", s.bank_account.bank_id ? `banks/${s.bank_account.bank_id}/edit` : "banks"),
+      }],
     });
   }
   drafts.push(
