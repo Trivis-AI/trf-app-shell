@@ -65,9 +65,25 @@ interface State {
   note: Note | null;
   /** The item the person unfolded; undefined follows the next one. */
   picked: string | null | undefined;
+  /**
+   * On a phone the person has opened the list on this page. Not a mark: there the list
+   * covers nearly the whole screen, so it never opens by itself, not on arrival and not
+   * on the next page (Jaak, 2026-12-21).
+   */
+  phoneOpen: boolean;
 }
 
-const OFF: State = { company: null, facts: null, whole: false, marks: NEW_MARKS, note: null, picked: undefined };
+const OFF: State = { company: null, facts: null, whole: false, marks: NEW_MARKS, note: null, picked: undefined, phoneOpen: false };
+
+/**
+ * The desktop top bar is drawn from this width and the mobile bar below it: Tailwind's
+ * `md`, which is 48rem, the same query the two bars' own `md:` classes compile to. In
+ * pixels the chip and its bar would part ways for a person with a larger default font.
+ */
+export const SETUP_DESKTOP_QUERY = "(min-width: 48rem)";
+const onPhone = () => typeof window !== "undefined" && !window.matchMedia(SETUP_DESKTOP_QUERY).matches;
+/** The list is open on this screen: by the mark, or on a phone by the person's own press. */
+const listOpen = () => (onPhone() ? state.phoneOpen : state.marks.open);
 
 let state: State = OFF;
 const listeners = new Set<() => void>();
@@ -324,7 +340,7 @@ function settle(company: Company, facts: SetupFacts, whole: boolean): void {
   }
   set({ facts, whole, marks, ...(out.newlyDone.length > 0 ? { picked: undefined } : {}) });
   // With the list closed the next step is offered beside the chip that reopens it.
-  if (out.newlyDone.length > 0 && !marks.open) showNote({ kind: "next", done: out.newlyDone[out.newlyDone.length - 1].key, next: list.next?.key ?? null });
+  if (out.newlyDone.length > 0 && !(onPhone() ? state.phoneOpen : marks.open)) showNote({ kind: "next", done: out.newlyDone[out.newlyDone.length - 1].key, next: list.next?.key ?? null });
 }
 
 /** The facts as they are, settled again: the person's marks changed, here or in the cookie. */
@@ -434,7 +450,10 @@ export interface SetupListState {
   preparing: boolean;
   /** Null while preparing. Its texts are in the person's language. */
   list: SetupList | null;
-  /** The list is open. It stays open from page to page until the person closes it. */
+  /**
+   * The list is open. It stays open from page to page until the person closes it. On a
+   * phone it is open only once the person has opened it on this page.
+   */
   open: boolean;
   setOpen: (open: boolean) => void;
   /** Closes the list; the first time, a notice shows once where it went. */
@@ -488,11 +507,13 @@ export function useSetupList({ phoneCode = false, lang }: UseSetupListOptions = 
   return {
     preparing: !ready,
     list,
-    open: marks.open && !!list,
+    open: (onPhone() ? st.phoneOpen : marks.open) && !!list,
     setOpen: (open) => {
       if (!open) return closeList();
       window.clearTimeout(noteTimer);
-      mark(() => ({ open: true }), { note: null });
+      // On a phone the mark stays as it is: a wider screen of the same browser goes by it.
+      if (onPhone()) set({ phoneOpen: true, note: null });
+      else mark(() => ({ open: true }), { note: null });
     },
     close: closeList,
     openItem: st.picked === undefined ? list?.next?.key ?? null : st.picked,
@@ -511,7 +532,12 @@ export function useSetupList({ phoneCode = false, lang }: UseSetupListOptions = 
     dismissNote: () => showNote(null),
     href: (a) => (a.path ? (here(a) ? a.path : `${config?.appUrl(a.app ?? "").replace(/\/$/, "") ?? ""}${a.path}`) : a.href ?? ""),
     here,
-    go: (a) => { if (here(a) && a.path) config?.navigate(a.path); },
+    go: (a) => {
+      if (!here(a) || !a.path) return;
+      // On a phone the list would cover the page the person asked for.
+      if (onPhone()) closeList();
+      config?.navigate(a.path);
+    },
   };
 }
 
@@ -520,10 +546,11 @@ const appName = (id: string | undefined) => (id === "portal" ? "login" : id);
 const sameApp = (a: string | undefined, b: string | undefined) => !!a && appName(a) === appName(b);
 
 function closeList(): void {
-  if (!state.company || !state.marks.open) return;
+  if (!state.company || !listOpen()) return;
   // The first time, say once where the list went.
   let first = false;
-  mark((now) => { first = !now.told; return { open: false, told: true }; });
+  if (onPhone()) mark((now) => { first = !now.told; return { told: true }; }, { phoneOpen: false });
+  else mark((now) => { first = !now.told; return { open: false, told: true }; });
   if (first) showNote({ kind: "where" });
 }
 

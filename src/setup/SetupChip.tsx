@@ -12,14 +12,7 @@ import {
 import { useLiveChanges } from "../live/liveChanges";
 import { shellText } from "../shellText";
 import type { SetupAction, SetupItem } from "./setupItems";
-import { setupDataChanged, useSetupList, type SetupListState } from "./setupStore";
-
-/**
- * The desktop top bar is drawn from this width and the mobile bar below it: Tailwind's
- * `md`, which is 48rem, the same query the two bars' own `md:` classes compile to. In
- * pixels the chip and its bar would part ways for a person with a larger default font.
- */
-const DESKTOP_QUERY = "(min-width: 48rem)";
+import { SETUP_DESKTOP_QUERY as DESKTOP_QUERY, setupDataChanged, useSetupList, type SetupListState } from "./setupStore";
 
 function useDesktop(): boolean {
   return React.useSyncExternalStore(
@@ -131,7 +124,8 @@ function Row({ s, item }: { s: SetupListState; item: SetupItem }) {
 }
 
 /**
- * The chip and its list. `compact` is the mobile bar's: the ring alone. Both bars are in
+ * The chip and its list. `compact` is the mobile bar's: the ring alone, and a list that
+ * opens only when the person presses it (setupStore's `phoneOpen`). Both bars are in
  * the page at once and one is hidden by its breakpoint, so each chip draws itself only
  * where its bar shows, and there is one open list, not two. `hide` takes the list and
  * the notice away while the chip's bar is not on screen (the AI panel's big chat covers
