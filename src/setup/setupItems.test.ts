@@ -3,7 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SETUP_KEYS } from "./setupCookie.ts";
 import {
-  buildSetupList, setupListIsFor, setupMailboxOffer, setupProgress,
+  SETUP_CHANGE_MAX_WAIT_MS, SETUP_CHANGE_MIN_MS, SETUP_CHANGE_PAUSE_MS,
+  buildSetupList, setupChangeDelay, setupImportInPlay, setupListIsFor, setupMailboxOffer, setupOutcome, setupProgress,
   type SetupFacts, type SetupListInput, type SetupStatus,
 } from "./setupItems.ts";
 
@@ -195,4 +196,67 @@ test("progress names what got done since the read before", () => {
   const list = build({ facts: facts({ status: status({ bank_account: { done: true }, logo: { done: true } }) }) });
   assert.deepEqual(setupProgress(["bank"], list).newlyDone.map((i) => i.key), ["logo"]);
   assert.deepEqual(setupProgress(["bank", "logo"], list).newlyDone, []);
+});
+
+const allDone = status({
+  bank_account: { done: true }, logo: { done: true }, statement: { done: true }, bank_link: { done: true }, einvoice: { done: true },
+  people: { done: true }, two_step: { done: true }, emta: { done: true },
+});
+
+test("a list is remembered as finished only when every fact behind it was read", () => {
+  // Everything done except what the person skips; the plan's read failed, so its pay step is not in the list.
+  const short = build({ facts: facts({ status: allDone, plan: null, books: "done" }), ticked: ["app", "panel"] });
+  assert.equal(short.finished, true);
+  assert.deepEqual(setupOutcome(short, false, null), { finished: false, record: false, newlyDone: [] });
+  assert.equal(setupOutcome(short, true, null).finished, true);
+  // With the plan read, the step is there and the list is not finished at all.
+  const plan = { current_package: "free", options: [{ package: "standard" }], pending: { kind: "upgrade", status: "awaiting_payment", to_package: "standard" } };
+  const whole = build({ facts: facts({ status: allDone, plan, books: "done" }), ticked: ["app", "panel"] });
+  assert.deepEqual(whole.left.map((i) => i.key), ["plan"]);
+  assert.equal(setupOutcome(whole, true, null).finished, false);
+});
+
+test("a read that was short of a fact announces nothing, and is not the next read's before", () => {
+  const list = build({ facts: facts({ status: status({ logo: { done: true } }), books: "done" }) });
+  // The import's read failed last time and works now: "import" was never seen undone by a whole read.
+  assert.deepEqual(setupOutcome(list, true, null).newlyDone, []);
+  assert.deepEqual(setupOutcome(list, false, ["logo"]).newlyDone, []);
+  assert.equal(setupOutcome(list, false, ["logo"]).record, false);
+  // A whole read with a whole read before it says what got done between them.
+  assert.deepEqual(setupOutcome(list, true, ["logo"]).newlyDone.map((i) => i.key), ["import"]);
+  assert.deepEqual(setupOutcome(list, true, ["logo", "import"]).newlyDone, []);
+});
+
+test("an import is in play while it runs, waits for an answer, or its file steps are unfinished", () => {
+  const play = (books: SetupFacts["books"], files: SetupFacts["files"] = null) => setupImportInPlay({ books, files });
+  assert.equal(play(null), false);
+  assert.equal(play("done"), false);
+  assert.equal(play("failed"), false);
+  for (const s of ["running", "needs_mapping", "needs_attention"] as const) assert.equal(play(s), true, s);
+  assert.equal(play(null, { source: "files", page: { opening: true } }), true);
+  assert.equal(play(null, { source: "files", page: { done: ["start", "opening"] } }), true);
+  assert.equal(play(null, { source: "files", page: { done: ["start", "finish"] } }), false);
+  assert.equal(play(null, { source: "merit", page: { opening: true } }), false);
+  assert.equal(play(null, { source: "", page: {} }), false);
+});
+
+test("a change reads after a pause, at most every twenty seconds, and a steady stream cannot put it off for good", () => {
+  const t0 = 1_000_000;
+  // The last read was long ago: the pause alone.
+  assert.equal(setupChangeDelay(t0, t0 - 60_000, t0), SETUP_CHANGE_PAUSE_MS);
+  // The last read was a moment ago: not before the minimum has passed.
+  assert.equal(setupChangeDelay(t0 + 2_000, t0, t0 + 2_000), SETUP_CHANGE_MIN_MS - 2_000);
+  // Changes arriving every second from t0 on, the last read long before: each asks again,
+  // and the wait never reaches past the first change plus the maximum.
+  let fireAt = 0;
+  for (let now = t0; now < t0 + 120_000; now += 1_000) {
+    const at = now + setupChangeDelay(now, t0 - 60_000, t0);
+    assert.ok(at <= t0 + SETUP_CHANGE_MAX_WAIT_MS, `${at - t0}`);
+    fireAt = at;
+    if (at <= now + 1_000) break;
+  }
+  assert.equal(fireAt, t0 + SETUP_CHANGE_MAX_WAIT_MS);
+  // The maximum never brings a read closer than the minimum to the one before it.
+  assert.equal(setupChangeDelay(t0 + 31_000, t0 + 25_000, t0), SETUP_CHANGE_MIN_MS - 6_000);
+  assert.equal(setupChangeDelay(t0, t0 - 60_000, t0 - 90_000), 0);
 });

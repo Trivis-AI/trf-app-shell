@@ -8,21 +8,23 @@
 // Who gets the list: an owner or admin of a company made in the last thirty days, until
 // everything on it is done or skipped. Everyone else costs nothing: the company's age
 // comes from the company list the shell reads anyway, and a finished company is
-// remembered (the cookie for the newest few, this origin's localStorage for all), so no
-// request is made for them.
+// remembered (the cookie for the newest sixteen, this origin's localStorage for all), so
+// no request is made for them.
 //
-// When it reads: on arrival, when the window gets the focus back (a step is often done in
-// another tab or app), and when the company's data changed (the live changes stream).
-// No timer, except while a company made a moment ago is still being prepared.
+// When it reads: on arrival (everything), when the window gets the focus back (a step is
+// often done in another tab or app; everything, at most every 10 s), and when the
+// company's data changed (the live changes stream; the status alone, at most every 20 s).
+// No timer, except while a company made a moment ago is still being prepared: then the
+// status alone is asked until it is ready.
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { cookieAttrs } from "../appearance";
 import { shellText } from "../shellText";
 import {
-  NEW_MARKS, SETUP_COOKIE, readSetupMarks, setupCookieValue, withSetupMarks, type SetupMarks,
+  NEW_MARKS, SETUP_COOKIE, mergeSetupMarks, readSetupMarks, setupCookieValue, withSetupMarks, type SetupMarks,
 } from "./setupCookie";
 import {
-  buildSetupList, setupListIsFor, setupProgress,
+  buildSetupList, setupChangeDelay, setupImportInPlay, setupListIsFor, setupOutcome,
   type SetupAction, type SetupBooksState, type SetupFacts, type SetupItem, type SetupList, type SetupPlan, type SetupStatus,
 } from "./setupItems";
 
@@ -33,11 +35,10 @@ const WAIT_QUICK_MS = 2_000;
 const WAIT_SLOW_MS = 15_000;
 const WAIT_QUICK_FOR_MS = 60_000;
 const WAIT_GIVE_UP_MS = 5 * 60_000;
+/** A company this young whose very first status read fails is taken to be still preparing. */
+const WAIT_NEW_COMPANY_MS = 10 * 60_000;
 /** Coming back to the window reads again at most this often. */
 const FOCUS_MIN_MS = 10_000;
-/** A change in the company's data reads again after this pause, and at most this often. */
-const CHANGE_PAUSE_MS = 1_500;
-const CHANGE_MIN_MS = 5_000;
 /** A notice beside the closed list goes away by itself. */
 const NOTE_MS = 9_000;
 
@@ -54,13 +55,19 @@ interface State {
   /** The company on screen, while the list is for it and for this person. */
   company: Company | null;
   facts: SetupFacts | null;
+  /**
+   * Every fact the list is built from has been read, the status in the last round and
+   * the others then or earlier on this page. Only such a list may be remembered as
+   * finished or compared with the next one (setupOutcome).
+   */
+  whole: boolean;
   marks: SetupMarks;
   note: Note | null;
   /** The item the person unfolded; undefined follows the next one. */
   picked: string | null | undefined;
 }
 
-const OFF: State = { company: null, facts: null, marks: NEW_MARKS, note: null, picked: undefined };
+const OFF: State = { company: null, facts: null, whole: false, marks: NEW_MARKS, note: null, picked: undefined };
 
 let state: State = OFF;
 const listeners = new Set<() => void>();
@@ -82,15 +89,18 @@ interface Config {
 }
 let config: Config | null = null;
 
-/** When each of the person's companies was made, by slug: from the company list the shell reads anyway. */
+/**
+ * The person's companies by slug, as "<id> <made at>": from the company list the shell
+ * reads anyway. One text per company so the hook below can compare it.
+ */
 const companyAges = new Map<string, string>();
 let agesKnown = false;
 const ageListeners = new Set<() => void>();
 
 /** The shell's company list arrived (AppShellLayout, refreshOrgs). */
-export function rememberSetupCompanies(orgs: readonly { slug?: string; createdAt?: string }[]): void {
+export function rememberSetupCompanies(orgs: readonly { id?: string; slug?: string; createdAt?: string }[]): void {
   companyAges.clear();
-  for (const o of orgs) if (o.slug && o.createdAt) companyAges.set(o.slug, o.createdAt);
+  for (const o of orgs) if (o.id && o.slug && o.createdAt) companyAges.set(o.slug, `${o.id} ${o.createdAt}`);
   agesKnown = true;
   ageListeners.forEach((fn) => fn());
 }
@@ -111,11 +121,24 @@ function writeMarks(orgId: string, marks: SetupMarks): void {
   }
 }
 
-/** Change the company's marks: in the store and in the cookie. */
-function mark(change: Partial<SetupMarks>, rest: Partial<State> = {}): void {
+/**
+ * This page's marks brought up to what the cookie says the person did since: in another
+ * tab or app they may have closed the list or skipped an item. Costs no request.
+ */
+function keptMarks(company: Company): SetupMarks {
+  return mergeSetupMarks(state.marks, readSetupMarks(document.cookie, company.orgId));
+}
+
+/**
+ * Change the company's marks: in the store and in the cookie. The change is made to the
+ * cookie's marks, not to this page's copy, or a skip made in another tab a moment ago
+ * would be written over.
+ */
+function mark(change: (now: SetupMarks) => Partial<SetupMarks>, rest: Partial<State> = {}): void {
   const company = state.company;
   if (!company) return;
-  const marks = { ...state.marks, ...change };
+  const now = keptMarks(company);
+  const marks = { ...now, ...change(now) };
   writeMarks(company.orgId, marks);
   set({ ...rest, marks });
 }
@@ -153,28 +176,96 @@ let readAt = 0;
 let reading: { orgId: string; done: Promise<void> } | null = null;
 let waitTimer = 0;
 let waitSince = 0;
+/** The first change in the company's data that no read has covered yet. */
+let changeSince = 0;
+/** Which of the facts beside the status have been read on this page, for this company. */
+let got = { plan: false, profile: false, books: false, files: false };
+/** Counts the times the list was started or stopped: an answer from before the last one is dropped. */
+let round = 0;
 
-/** Read the facts and settle what follows from them. A failed status read keeps the answer before it. */
-function read(): Promise<void> {
+function forget(): void {
+  window.clearTimeout(waitTimer);
+  window.clearTimeout(changeTimer);
+  window.clearTimeout(noteTimer);
+  waitSince = 0;
+  changeSince = 0;
+  got = { plan: false, profile: false, books: false, files: false };
+  // A read under way belongs to the list as it was: the next one starts over, and must
+  // not be handed that read's answer (it would lack what `got` just forgot).
+  round += 1;
+  reading = null;
+}
+
+/** Ask again soon while the company is being prepared: quickly at first, then rarely, then not at all. */
+function waitAndAsk(): void {
+  window.clearTimeout(waitTimer);
+  if (!waitSince) waitSince = Date.now();
+  const waited = Date.now() - waitSince;
+  if (waited <= WAIT_GIVE_UP_MS) waitTimer = window.setTimeout(() => void read("wait"), waited < WAIT_QUICK_FOR_MS ? WAIT_QUICK_MS : WAIT_SLOW_MS);
+}
+
+type Imports = { items?: { state?: SetupBooksState; dry_run?: boolean }[] };
+type Files = { source?: string; page?: unknown };
+
+/**
+ * Read the facts and settle what follows from them. A failed read of one fact keeps the
+ * answer before it.
+ *
+ * What is asked depends on why: while the company is being prepared the status alone,
+ * until it says ready (four more requests every two seconds would be asked for nothing);
+ * after a change in the company's data the status alone too, plus the import's two reads
+ * while an import is in play, because a save on a page moves the status and nothing else;
+ * on arrival and on coming back to the window everything.
+ */
+function read(why: "arrival" | "focus" | "change" | "wait" = "arrival"): Promise<void> {
   const company = state.company;
   if (!company) return Promise.resolve();
   // One read at a time for a company; a read for the company before this one is left to
   // finish by itself (its answer is dropped) and does not hold this one up.
   if (reading?.orgId === company.orgId) return reading.done;
+  const mine = round;
   readAt = Date.now();
+  changeSince = 0;
   const before = state.facts;
-  const done = (async () => {
-    const [status, plan, profile, imports, files] = await Promise.all([
-      get<SetupStatus>("/setup/status"),
-      get<SetupPlan>("/billing/plan"),
+  const preparing = waitSince > 0;
+  const lean = why === "change";
+  const others = () => {
+    const imports = !lean || !got.books || !got.files || (!!before && setupImportInPlay(before));
+    return Promise.all([
+      !lean || !got.plan ? get<SetupPlan>("/billing/plan") : null,
       // How the person signs in does not change while the page is open.
-      before?.authProvider ? Promise.resolve({ authProvider: before.authProvider }) : get<{ authProvider?: string }>("/account/profile"),
-      get<{ items?: { state?: SetupBooksState; dry_run?: boolean }[] }>("/setup/import"),
-      get<{ source?: string; page?: unknown }>("/setup/import-state"),
+      got.profile ? null : get<{ authProvider?: string }>("/account/profile"),
+      imports ? get<Imports>("/setup/import") : null,
+      imports ? get<Files>("/setup/import-state") : null,
     ]);
-    // The person moved to another company meanwhile: this answer is not theirs.
+  };
+  const done = (async () => {
+    let status: SetupStatus | null;
+    let rest: Awaited<ReturnType<typeof others>> = [null, null, null, null];
+    if (preparing) {
+      status = await get<SetupStatus>("/setup/status");
+      if (status?.ready && mine === round) rest = await others();
+    } else {
+      [status, rest] = await Promise.all([get<SetupStatus>("/setup/status"), others()]);
+    }
+    const [plan, profile, imports, files] = rest;
+    // The person moved to another company meanwhile, or the list was started over: this
+    // answer is not for what is on screen.
     const now = state.company;
-    if (!now || now.orgId !== company.orgId || !status) return;
+    if (mine !== round || !now || now.orgId !== company.orgId) return;
+    if (!status) {
+      // No answer. While the company is being prepared that is to be expected, and the
+      // asking must go on, or the list would not appear until the person left the tab and
+      // came back (Iris, 2026-12-21). The same for a company made minutes ago whose very
+      // first read fails.
+      const made = Date.parse((companyAges.get(now.slug) ?? "").split(" ")[1] ?? "");
+      if (preparing || (!before && Date.now() - made < WAIT_NEW_COMPANY_MS)) waitAndAsk();
+      return;
+    }
+    if (plan) got.plan = true;
+    if (profile) got.profile = true;
+    if (imports) got.books = true;
+    if (files) got.files = true;
     const first = imports?.items?.[0];
     const page = files?.page;
     const facts: SetupFacts = {
@@ -186,25 +277,24 @@ function read(): Promise<void> {
         ? { source: files.source ?? "", page: page && typeof page === "object" && !Array.isArray(page) ? (page as Record<string, unknown>) : {} }
         : before?.files ?? null,
     };
-    settle(now, facts);
+    settle(now, facts, status.ready && got.plan && got.profile && got.books && got.files);
   })().finally(() => { if (reading?.done === done) reading = null; });
   reading = { orgId: company.orgId, done };
   return done;
 }
 
-function settle(company: Company, facts: SetupFacts): void {
+/** `whole`: see State. */
+function settle(company: Company, facts: SetupFacts, whole: boolean): void {
   // Another tab or app may have closed the list or skipped an item since: the cookie knows.
   const kept = readSetupMarks(document.cookie, company.orgId);
-  let marks: SetupMarks = kept ? { ...state.marks, open: kept.open, told: kept.told, skipped: kept.skipped, ticked: kept.ticked } : state.marks;
+  let marks = mergeSetupMarks(state.marks, kept);
 
   window.clearTimeout(waitTimer);
   if (!facts.status.ready) {
     // Being prepared: nothing to list yet. Ask again soon, so the list appears without
     // the person leaving the tab and coming back (Iris, 2026-12-21).
-    if (!waitSince) waitSince = Date.now();
-    const waited = Date.now() - waitSince;
-    if (waited <= WAIT_GIVE_UP_MS) waitTimer = window.setTimeout(() => void read(), waited < WAIT_QUICK_FOR_MS ? WAIT_QUICK_MS : WAIT_SLOW_MS);
-    set({ facts, marks });
+    waitAndAsk();
+    set({ facts, whole: false, marks });
     return;
   }
   waitSince = 0;
@@ -215,34 +305,59 @@ function settle(company: Company, facts: SetupFacts): void {
   }
 
   const list = plainList(facts, company, marks);
-  // What got done since the read before: in this page, or before it in another app (the
-  // cookie keeps the done items of the last read). A company seen for the first time has
-  // no read before, and nothing to announce.
-  const earlier = state.facts?.status.ready ? plainList(state.facts, company, marks).all.filter((i) => i.done).map((i) => i.key) : kept ? kept.done : null;
-  const newlyDone = earlier ? setupProgress(earlier, list).newlyDone : [];
+  // What got done since the last whole read: in this page, or before it in another app
+  // (the cookie keeps the done items of the last whole read; its items are empty until
+  // there has been one). A company seen for the first time has no read before, and
+  // nothing to announce.
+  const before = state.whole && state.facts?.status.ready
+    ? plainList(state.facts, company, marks).all.filter((i) => i.done).map((i) => i.key)
+    : kept && kept.items.length > 0 ? kept.done : null;
+  const out = setupOutcome(list, whole, before);
 
-  marks = { ...marks, items: list.all.map((i) => i.key), done: list.all.filter((i) => i.done).map((i) => i.key), finished: list.finished };
+  if (out.record) marks = { ...marks, items: list.all.map((i) => i.key), done: list.all.filter((i) => i.done).map((i) => i.key) };
+  marks = { ...marks, finished: out.finished };
   writeMarks(company.orgId, marks);
-  if (list.finished) {
+  if (out.finished) {
+    forget();
     set(OFF);
     return;
   }
-  set({ facts, marks, ...(newlyDone.length > 0 ? { picked: undefined } : {}) });
+  set({ facts, whole, marks, ...(out.newlyDone.length > 0 ? { picked: undefined } : {}) });
   // With the list closed the next step is offered beside the chip that reopens it.
-  if (newlyDone.length > 0 && !marks.open) showNote({ kind: "next", done: newlyDone[newlyDone.length - 1].key, next: list.next?.key ?? null });
+  if (out.newlyDone.length > 0 && !marks.open) showNote({ kind: "next", done: out.newlyDone[out.newlyDone.length - 1].key, next: list.next?.key ?? null });
+}
+
+/** The facts as they are, settled again: the person's marks changed, here or in the cookie. */
+function resettle(): void {
+  if (state.company && state.facts) settle(state.company, state.facts, state.whole);
 }
 
 function readOnFocus(): void {
   if (document.visibilityState !== "visible") return;
-  if (state.company && Date.now() - readAt >= FOCUS_MIN_MS) void read();
+  const company = state.company;
+  if (!company) return;
+  if (Date.now() - readAt >= FOCUS_MIN_MS) {
+    void read("focus");
+    return;
+  }
+  // Too soon to ask the server again, but the cookie costs nothing: what the person did
+  // in the tab they came from (closed the list, skipped an item) shows here at once.
+  const kept = keptMarks(company);
+  const m = state.marks;
+  const same = kept.open === m.open && kept.told === m.told && kept.skipped.join() === m.skipped.join() && kept.ticked.join() === m.ticked.join();
+  if (same) return;
+  set({ marks: kept });
+  if (state.facts?.status.ready) resettle();
 }
 
 let changeTimer = 0;
 /** The company's data changed (the live changes stream): read again, once things have settled. */
 export function setupDataChanged(): void {
   if (!state.company) return;
+  const now = Date.now();
+  if (!changeSince) changeSince = now;
   window.clearTimeout(changeTimer);
-  changeTimer = window.setTimeout(() => void read(), Math.max(CHANGE_PAUSE_MS, CHANGE_MIN_MS - (Date.now() - readAt)));
+  changeTimer = window.setTimeout(() => void read("change"), setupChangeDelay(now, readAt, changeSince));
 }
 
 // ---- The shell's side ----
@@ -285,13 +400,19 @@ export function useSetupController({ token, slug, apiBase, appId, appUrl, naviga
     () => (agesKnown && slug ? companyAges.get(slug) ?? "" : null),
     () => null,
   );
+  const [listId, createdAt = ""] = (known ?? "").split(" ");
 
   // Owners and admins only: the items are company settings.
   const allowed = role === "owner" || role === "admin";
-  const on = !!orgId && !!slug && allowed && known !== null && setupListIsFor(known || undefined, Date.now());
+  // The token is the company's on screen. After a switch of company the old one's token
+  // stays for a render: its role would be judged against the new company's age, and a
+  // round of requests would go out in the old company's name.
+  const own = !!orgId && listId.toLowerCase() === orgId.toLowerCase();
+  const on = own && !!slug && allowed && setupListIsFor(createdAt || undefined, Date.now());
 
   useEffect(() => {
     if (!on || !slug || isFinished(orgId)) return;
+    forget();
     state = { ...OFF, company: { slug, orgId, country }, marks: readSetupMarks(document.cookie, orgId) ?? NEW_MARKS };
     listeners.forEach((fn) => fn());
     void read();
@@ -300,10 +421,7 @@ export function useSetupController({ token, slug, apiBase, appId, appUrl, naviga
     return () => {
       window.removeEventListener("focus", readOnFocus);
       document.removeEventListener("visibilitychange", readOnFocus);
-      window.clearTimeout(waitTimer);
-      window.clearTimeout(changeTimer);
-      window.clearTimeout(noteTimer);
-      waitSince = 0;
+      forget();
       set(OFF);
     };
   }, [on, slug, orgId, country]);
@@ -374,20 +492,18 @@ export function useSetupList({ phoneCode = false, lang }: UseSetupListOptions = 
     setOpen: (open) => {
       if (!open) return closeList();
       window.clearTimeout(noteTimer);
-      mark({ open: true }, { note: null });
+      mark(() => ({ open: true }), { note: null });
     },
     close: closeList,
     openItem: st.picked === undefined ? list?.next?.key ?? null : st.picked,
     setOpenItem: (key) => set({ picked: key }),
     skip: (key) => {
-      if (marks.skipped.includes(key)) return;
-      mark({ skipped: [...marks.skipped, key] }, { picked: undefined });
-      if (state.company && state.facts) settle(state.company, state.facts);
+      mark((now) => ({ skipped: now.skipped.includes(key) ? now.skipped : [...now.skipped, key] }), { picked: undefined });
+      resettle();
     },
     tick: (key, on) => {
-      const ticked = marks.ticked.filter((k) => k !== key);
-      mark({ ticked: on ? [...ticked, key] : ticked }, { picked: undefined });
-      if (state.company && state.facts) settle(state.company, state.facts);
+      mark((now) => ({ ticked: [...now.ticked.filter((k) => k !== key), ...(on ? [key] : [])] }), { picked: undefined });
+      resettle();
     },
     note: st.note?.kind === "where"
       ? st.note
@@ -406,24 +522,26 @@ const sameApp = (a: string | undefined, b: string | undefined) => !!a && appName
 function closeList(): void {
   if (!state.company || !state.marks.open) return;
   // The first time, say once where the list went.
-  const first = !state.marks.told;
-  mark({ open: false, told: true });
+  let first = false;
+  mark((now) => { first = !now.told; return { open: false, told: true }; });
   if (first) showNote({ kind: "where" });
 }
 
 /**
  * What the login app's Overview kept in its own localStorage before the list moved here:
  * taken over once, so nobody's skipped items come back. A list the person had folded
- * stays closed, without the notice about where it went.
+ * stays closed, without the notice about where it went. Answers whether they were taken:
+ * false while the list is not up for that company, and the caller keeps its copy.
  */
-export function adoptSetupMarks(orgId: string, old: { skipped?: string[]; ticked?: string[]; folded?: boolean }): void {
+export function adoptSetupMarks(orgId: string, old: { skipped?: string[]; ticked?: string[]; folded?: boolean }): boolean {
   const company = state.company;
-  if (!company || company.orgId !== orgId) return;
+  if (!company || company.orgId !== orgId) return false;
   const add = (now: string[], more: string[] | undefined) => [...now, ...(more ?? []).filter((k) => !now.includes(k))];
-  mark({
-    skipped: add(state.marks.skipped, old.skipped),
-    ticked: add(state.marks.ticked, old.ticked),
+  mark((now) => ({
+    skipped: add(now.skipped, old.skipped),
+    ticked: add(now.ticked, old.ticked),
     ...(old.folded ? { open: false, told: true } : {}),
-  });
-  if (state.facts) settle(company, state.facts);
+  }));
+  resettle();
+  return true;
 }

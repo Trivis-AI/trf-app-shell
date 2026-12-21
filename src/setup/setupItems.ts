@@ -514,3 +514,57 @@ export interface SetupProgress {
 export function setupProgress(before: readonly string[], list: SetupList): SetupProgress {
   return { newlyDone: list.all.filter((i) => i.done && !before.includes(i.key)) };
 }
+
+/** An import is under way or waits for the person: its two reads are worth repeating on a change. */
+export function setupImportInPlay(facts: Pick<SetupFacts, "books" | "files">): boolean {
+  const books = facts.books;
+  if (books === "running" || books === "needs_mapping" || books === "needs_attention") return true;
+  const page = facts.files?.page ?? {};
+  const done = Array.isArray(page.done) ? (page.done as string[]) : [];
+  const started = facts.files?.source !== "merit" && (!!page.opening || done.length > 0);
+  return started && !done.includes("finish");
+}
+
+/** What a read of the list settles. */
+export interface SetupOutcome {
+  /** Remember the company as finished: nothing is asked for it again. */
+  finished: boolean;
+  /** Keep this read's items and done items as the next read's "before". */
+  record: boolean;
+  /** Worth a notice beside a closed list. */
+  newlyDone: SetupItem[];
+}
+
+/**
+ * `whole`: every fact the list is built from has been read (the status in this round, the
+ * rest in this round or an earlier one of this page). A list built without one of them
+ * is short of that fact's items: it must not be remembered as finished (the pay step
+ * would never come back), nor as a "before", or the item would be announced as done the
+ * moment its read works again. `before` is the done keys of the last whole read, null
+ * when there was none (a company seen for the first time announces nothing).
+ */
+export function setupOutcome(list: SetupList, whole: boolean, before: readonly string[] | null): SetupOutcome {
+  return {
+    finished: whole && list.finished,
+    record: whole,
+    newlyDone: whole && before ? setupProgress(before, list).newlyDone : [],
+  };
+}
+
+/** A change in the company's data reads again once things have been quiet this long, */
+export const SETUP_CHANGE_PAUSE_MS = 1_500;
+/** at most this often, */
+export const SETUP_CHANGE_MIN_MS = 20_000;
+/** and no later than this after the first change not read yet, however steady the stream. */
+export const SETUP_CHANGE_MAX_WAIT_MS = 30_000;
+
+/**
+ * How long to wait before reading, asked again at every change. `readAt` is the last
+ * read's start, `since` the first change that has not been read yet.
+ */
+export function setupChangeDelay(now: number, readAt: number, since: number): number {
+  const earliest = readAt + SETUP_CHANGE_MIN_MS;
+  const quiet = now + SETUP_CHANGE_PAUSE_MS;
+  const latest = Math.max(earliest, since + SETUP_CHANGE_MAX_WAIT_MS);
+  return Math.max(0, Math.min(Math.max(earliest, quiet), latest) - now);
+}

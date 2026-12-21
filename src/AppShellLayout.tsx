@@ -1474,13 +1474,13 @@ export function AppShellLayout({ appId, appLabel, translation, loginUrl, orgsApi
         <div className="flex h-dvh w-full overflow-hidden">
           {sidebar}
           <SidebarInset className={ai.expanded ? "w-0 flex-none overflow-hidden" : undefined}>
-            <MobileBar orgName={orgName} appLabel={appLabel} section={sectionLeaf ? label(sectionLeaf) : null} scrollHide trailing={<SetupChip compact lang={lang} />} {...orgProps} />
+            <MobileBar orgName={orgName} appLabel={appLabel} section={sectionLeaf ? label(sectionLeaf) : null} scrollHide trailing={<SetupChip compact lang={lang} hide={ai.expanded} />} {...orgProps} />
             {topBar && (
               <DesktopBarUnlessHidden
                 appLabel={appLabel}
                 section={sectionLeaf ? label(sectionLeaf) : null}
                 onSection={() => { if (sectionLeaf) go(sectionLeaf); }}
-                trailing={<><SetupChip lang={lang} /><AiPanelButton ai={ai} /></>}
+                trailing={<><SetupChip lang={lang} hide={ai.expanded} /><AiPanelButton ai={ai} /></>}
               />
             )}
             <LiveChangesProvider token={orgToken}>
