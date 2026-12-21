@@ -75,6 +75,27 @@ test("the bank's ledger link is an item only once the account is there and backl
   assert.equal(after.all.find((i) => i.key === "bank-ledger")!.actions[0].path, "/app/acme-1/banks");
 });
 
+test("after an import from another program the ledger item warns about the period's statement lines", () => {
+  const unlinked = status({ bank_account: { done: true, linked: false, bank_id: "b1" } });
+  const ledger = (over: Partial<SetupFacts>) => build({ facts: facts({ status: unlinked, ...over }) }).all.find((i) => i.key === "bank-ledger")!;
+  // No import: no warning, one button.
+  assert.doesNotMatch(ledger({}).text, /imported period/);
+  assert.equal(ledger({}).actions.length, 1);
+  // A finished import from another program: the warning names the switch and a second button leads to it.
+  const imported = ledger({ books: "done" });
+  assert.match(imported.text, /Statement lines of the imported period are already in your books/);
+  assert.match(imported.text, /switch off "Book certain matches automatically"/);
+  assert.equal(imported.actions.length, 2);
+  assert.equal(imported.actions[0].path, "/app/acme-1/banks/b1/edit");
+  assert.equal(imported.actions[1].app, "payments");
+  assert.equal(imported.actions[1].path, "/app/acme-1/settings");
+  // An import still under way, and the import from files (its statement lines are the entries): no warning.
+  assert.doesNotMatch(ledger({ books: "running" }).text, /imported period/);
+  const files = ledger({ files: { source: "files", page: { opening: {}, done: ["opening", "assets", "statements", "sales", "purchases", "finish"] } } });
+  assert.doesNotMatch(files.text, /imported period/);
+  assert.equal(files.actions.length, 1);
+});
+
 test("the import item follows the import", () => {
   const item = (f: Partial<SetupFacts>) => build({ facts: facts(f) }).all.find((i) => i.key === "import")!;
   assert.equal(item({}).done, false);
