@@ -47,3 +47,10 @@ export type { AiPanelOpener } from "./panel/pageContext";
 export type { AiActionHandler } from "./panel/pageContext";
 // Which entity a route names, for the panel's `context` message (documentation/AI-PANEL-ACTIONS.md).
 export { pagePath, pageEntityFromPath } from "./panel/pageEntity";
+// The setup list of a new company (src/setup): the shell shows it as a chip in the top bar;
+// a page that wants to show it too (the login app's Overview) reads the same store, and
+// builds from the same function, so the two cannot disagree.
+export { useSetupList, adoptSetupMarks } from "./setup/setupStore";
+export type { SetupListState, UseSetupListOptions } from "./setup/setupStore";
+export { buildSetupList, setupMailboxOffer, SETUP_IMPORT_STEPS, SETUP_APP_LINK, SETUP_APP_STORE_URL, SETUP_PLAY_STORE_URL } from "./setup/setupItems";
+export type { SetupList, SetupGroup, SetupItem, SetupItemKey, SetupAction, SetupFacts, SetupStatus, SetupListInput } from "./setup/setupItems";

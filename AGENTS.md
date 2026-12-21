@@ -121,6 +121,43 @@ fields; the bridge's 64 KB bound counts the fields and `parseHostMessage` bounds
 kind (`AI_LOOK_MAX_TEXT_BYTES`, `AI_LOOK_MAX_FILE_BYTES`). Tests: `node --test
 src/panel/*.test.ts`.
 
+## The setup list (src/setup)
+
+A new company's setup list ("Sea Trivis valmis") lives in the top bar of every app as a chip
+with a ring ("Seadistus 4/12") that opens the list in a popover; on a phone, where the top bar
+is not drawn, the ring alone sits in the mobile bar before the menu button. Jaak chose this
+place from three (2026-12-21, after Iris's feedback that the list on Overview was easy to
+lose). Who gets it: an owner or admin of a company made in the last thirty days, until every
+item is done or skipped.
+
+- `setupItems.ts` (pure, node-tested): `buildSetupList` is the one place that says which
+  items there are, which are done, where each leads and what it says. The login app's
+  Overview builds from the same function (it is exported), so the two cannot disagree.
+- `setupCookie.ts` (pure, node-tested): the apex cookie `trf-setup`, the newest four
+  companies as `org8.flags.items.done.skipped.ticked` joined by `~`. Items travel as bit masks
+  over `SETUP_KEYS`, which is append only. A new item needs a new key at the end of that
+  table (a test fails otherwise).
+- `setupStore.ts`: module state, like `shellText`. `useSetupController` (called once in
+  `AppShellLayout`) reads backlogin with the org token: `/v1/setup/status`,
+  `/v1/billing/plan`, `/v1/setup/import`, `/v1/setup/import-state`, and `/v1/account/profile`
+  once. It reads on arrival, when the window gets the focus back (at most every 10 s) and on
+  the live changes stream (`SetupLiveRefresh`), never on a timer, except while a company made
+  a moment ago is still being prepared. `useSetupList` is what the chip and pages read.
+- `SetupChip.tsx`: the chip, the popover and the notice beside a closed list.
+
+Behaviour to keep: the list opens by itself the first time a company is seen and stays open
+from page to page and app to app until the person closes it (the cookie's open flag); the
+first close says once where it went; a step that gets done while the list is closed shows a
+short notice with the next step (the cookie keeps the done items of the last read, so this
+works across apps too); a finished list is remembered (cookie flag, and this origin's
+`localStorage` `trf-setup-done:<orgId>`) and nothing is asked again. A company older than
+thirty days costs no request at all: its age comes from the company list the shell reads
+anyway (`rememberSetupCompanies`).
+
+Needs ui2 v7.40.0 or newer (`SetupChecklistItem` with a controlled `open`, `ProgressRing`).
+An app on an older ui2 does not build with this shell: bump ui2 first. Tests:
+`node --test src/setup/*.test.ts`.
+
 ## Appearance and the first paint
 
 `src/appearance.ts` owns light, dark, system and the palette: cookies `trf-theme`, `trf-palette`
