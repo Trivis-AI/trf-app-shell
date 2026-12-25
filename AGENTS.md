@@ -144,7 +144,8 @@ item is done or skipped.
 - `setupStore.ts`: module state, like `shellText`. `useSetupController` (called once in
   `AppShellLayout`) reads backlogin with the org token: `/v1/setup/status`,
   `/v1/billing/plan`, `/v1/setup/import`, `/v1/setup/import-state`, and `/v1/account/profile`
-  once. `useSetupList` is what the chip and pages read.
+  once. `useSetupList` is what the chip and pages read. It is null once
+  the list is finished; `useSetupFinished(orgId)` says that it was.
 - `SetupChip.tsx`: the chip, the popover and the notice beside a closed list.
 
 When it reads, and what:

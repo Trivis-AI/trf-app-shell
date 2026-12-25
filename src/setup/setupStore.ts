@@ -130,6 +130,17 @@ function isFinished(orgId: string): boolean {
   try { return localStorage.getItem(doneKey(orgId)) === "1"; } catch { return false; }
 }
 
+/**
+ * Whether this browser has seen the company's setup list through: everything done or
+ * skipped, on this page, before it, or in another app. `useSetupList` answers null from
+ * that moment on, as it does for a company that never had the list, so a page that comes
+ * after the list (the login app's question about a plan) asks this.
+ */
+export function useSetupFinished(orgId: string): boolean {
+  const read = () => !!orgId && isFinished(orgId);
+  return useSyncExternalStore(subscribe, read, () => false);
+}
+
 function writeMarks(orgId: string, marks: SetupMarks): void {
   document.cookie = `${SETUP_COOKIE}=${withSetupMarks(setupCookieValue(document.cookie), orgId, marks)}${cookieAttrs()}`;
   if (marks.finished) {
